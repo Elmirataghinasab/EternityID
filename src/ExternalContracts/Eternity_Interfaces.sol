@@ -776,6 +776,8 @@ interface IERC721Metadata is IERC721 {
 interface Igenerator is IERC20Metadata, IERC20Errors {
     event Announcements(string news);
 
+    function decimals() external view returns (uint8);
+
     function description() external view returns (string memory);
 
     function treasury() external view returns (address);
@@ -1319,6 +1321,8 @@ interface Ieternal is IERC20Metadata {
     function announce(string memory news) external;
 
     function approveToken(address token) external;
+
+    function owner() external returns (address);
 }
 
 interface Iinsurance {

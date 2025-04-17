@@ -3,12 +3,12 @@ pragma solidity ^0.8.2;
 
 import {Test, console} from "forge-std/Test.sol";
 import {StdCheats} from "forge-std/StdCheats.sol";
-import {NFTScript} from "../../script/NFT.s.sol";
-import {EternityIdentification} from "../../src/NFT.sol";
+import {EIDScript} from "../../script/EID.s.sol";
+import {EternityIdentification} from "../../src/EID.sol";
 import "../../src/ExternalContracts/Eternity_Interfaces.sol";
 
-contract NFTTest is Test {
-    NFTScript deploy;
+contract EIDTest is Test {
+    EIDScript deploy;
     IERC20Metadata usdt;
     EternityIdentification system;
     Igenerator Generator;
@@ -28,7 +28,7 @@ contract NFTTest is Test {
     uint256 private constant DECIMAl = 10 ** 18;
 
     function setUp() public {
-        deploy = new NFTScript();
+        deploy = new EIDScript();
         usdt = IERC20Metadata(0xc2132D05D31c914a87C6611C10748AEb04B58e8F);
         Generator = Igenerator(0xD829E975B00F4cB4ccd8cEfE80525A219D2d3B15);
         fan = IfanCommunity(0xDD05ed9e4E14aD0133b285e84eCf836133FA3b7d);
@@ -39,17 +39,20 @@ contract NFTTest is Test {
 
         ///variables from other contracts
 
-        vm.startPrank(Generator.owner());
-        Generator.changeWhitelist(Owner, true);
-        vm.stopPrank();
-
         vm.startPrank(fan.owner());
         fan.changeAccess(address(system), true);
+        vm.stopPrank();
+
+        vm.startPrank(Generator.owner());
+        Generator.changeWhitelist(address(system), true);
+        vm.stopPrank();
+
+        vm.startPrank(Eternal.owner());
+        Eternal.changeWhitelist(address(system), true);
         vm.stopPrank();
     }
 
     function fundUsdt(address receiver, uint256 amount) public {
-        console.log(usdt.balanceOf(usdtHolder));
         vm.prank(usdtHolder);
         usdt.transfer(receiver, amount);
     }
@@ -66,6 +69,64 @@ contract NFTTest is Test {
 
     ///tests///
 
+     function testForkBuyReverts() public {
+        fundUsdt(user, 100 * 1e6);
+
+        vm.startPrank(user);
+        usdt.approve(address(system), 3 * DECIMAl);
+        usdt.approve(address(Generator), 3 * DECIMAl);
+        vm.stopPrank();
+
+        vm.startPrank(user);
+        system.buy("ABCDEFG", 0);
+        vm.stopPrank();
+
+        vm.startPrank(user);
+        vm.expectRevert(EternityIdentification.UsernameExists.selector);
+        system.buy("ABCDEFG", 0);
+        vm.stopPrank();
+
+        vm.startPrank(user);
+        vm.expectRevert(EternityIdentification.InvalidUsernameUsage.selector);
+        system.buy("A", 0);
+        vm.stopPrank();
+
+        vm.startPrank(user2);
+        vm.expectRevert(EternityIdentification.NotFan.selector);
+        system.buy("ABCD", 0);
+        vm.stopPrank();
+    }
+
+    function testForkBuyOption16Words() public {
+        fundUsdt(user, 1000e6);
+        vm.startPrank(user);
+        usdt.approve(address(system), 1000e6);
+
+        uint256 usdtAmount = Generator.EterToUSD(4 * DECIMAl);
+        uint256 amountToTransfer = (usdtAmount * 100) / 95;
+        uint256 userBalanceBefore = usdt.balanceOf(user);
+        uint256 daoBalanceBefore = Generator.balanceOf(
+            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
+        );
+        uint256 secBalanceBefore = Generator.balanceOf(address(100));
+        uint256 gcEquivalent = Generator.USDtoEter(
+            (amountToTransfer * 100) / 105
+        );
+
+        vm.startPrank(user);
+        system.buy("ABCDEF", 0);
+        vm.stopPrank();
+
+        uint256 userBalanceAfter = usdt.balanceOf(user);
+        uint256 daoBalanceAfter = Generator.balanceOf(
+            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
+        );
+        uint256 secBalanceAfter = Generator.balanceOf(address(100));
+        vm.assertEq(userBalanceBefore - userBalanceAfter, amountToTransfer);
+        vm.assertEq(daoBalanceAfter - daoBalanceBefore, gcEquivalent / 2);
+        vm.assertEq(secBalanceAfter - secBalanceBefore, gcEquivalent / 2);
+    }
+
     function testForkBuyOption1() public {
         fundUsdt(user, 100 * 1e6);
 
@@ -74,15 +135,13 @@ contract NFTTest is Test {
         usdt.approve(address(Generator), 3 * DECIMAl);
         vm.stopPrank();
 
-        uint256 transferFee = Generator.getTotalTransferLevy();
-
         uint256 usdtAmount = Generator.EterToUSD(2 * DECIMAl);
         uint256 amountToTransfer = (usdtAmount * 100) / 95;
         uint256 userBalanceBefore = usdt.balanceOf(user);
         uint256 daoBalanceBefore = Generator.balanceOf(
             0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
         );
-        uint256 secBalanceBefore = Generator.balanceOf(address(85));
+        uint256 secBalanceBefore = Generator.balanceOf(address(100));
         uint256 gcEquivalent = Generator.USDtoEter(
             (amountToTransfer * 100) / 105
         );
@@ -95,18 +154,12 @@ contract NFTTest is Test {
         uint256 daoBalanceAfter = Generator.balanceOf(
             0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
         );
-        uint256 secBalanceAfter = Generator.balanceOf(address(85));
+        uint256 secBalanceAfter = Generator.balanceOf(address(100));
         vm.assertEq(userBalanceBefore - userBalanceAfter, amountToTransfer);
-        vm.assertEq(
-            daoBalanceAfter - daoBalanceBefore - 1,
-            ((gcEquivalent / 2) * (1000 - transferFee)) / 1000
-        );
-        vm.assertEq(
-            secBalanceAfter - secBalanceBefore - 1,
-            ((gcEquivalent / 2) * (1000 - transferFee)) / 1000
-        );
+        vm.assertEq(daoBalanceAfter - daoBalanceBefore, (gcEquivalent / 2));
+        vm.assertEq(secBalanceAfter - secBalanceBefore, (gcEquivalent / 2));
 
-        assertEq(system.getUserNFTCount(user), 1);
+        assertEq(system.getUserEIDCount(user), 1);
         assertEq(system.usernameExistsFor("ABCDEFG"), true);
         assertEq(system.usernameToUserAddress("ABCDEFG"), user);
         assertEq(system.getUsernameByTokenId(1), "ABCDEFG");
@@ -125,7 +178,7 @@ contract NFTTest is Test {
         uint256 daoBalanceBefore = Generator.balanceOf(
             0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
         );
-        uint256 secBalanceBefore = Generator.balanceOf(address(85));
+        uint256 secBalanceBefore = Generator.balanceOf(address(100));
 
         vm.startPrank(user);
         system.buy("ABCDEFG", 1);
@@ -135,23 +188,12 @@ contract NFTTest is Test {
         uint256 daoBalanceAfter = Generator.balanceOf(
             0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
         );
-        uint256 secBalanceAfter = Generator.balanceOf(address(85));
+        uint256 secBalanceAfter = Generator.balanceOf(address(100));
 
-        uint256 transferFee = Generator.getTotalTransferLevy();
-
-        assertEq(
-            userBalanceBefore - userBalanceAfter,
-            ((2 * DECIMAl) * 100) / 94
-        );
-        assertEq(
-            daoBalanceAfter - daoBalanceBefore,
-            (1 * DECIMAl * (1000 - transferFee)) / 1000
-        );
-        assertEq(
-            secBalanceAfter - secBalanceBefore,
-            (1 * DECIMAl * (1000 - transferFee)) / 1000
-        );
-        assertEq(system.getUserNFTCount(user), 1);
+        assertEq(userBalanceBefore - userBalanceAfter, 2 * DECIMAl);
+        assertEq(daoBalanceAfter - daoBalanceBefore, 1 * DECIMAl);
+        assertEq(secBalanceAfter - secBalanceBefore, 1 * DECIMAl);
+        assertEq(system.getUserEIDCount(user), 1);
         assertEq(system.usernameExistsFor("ABCDEFG"), true);
         assertEq(system.usernameToUserAddress("ABCDEFG"), user);
     }
@@ -164,8 +206,9 @@ contract NFTTest is Test {
         uint256 daoBalanceBefore = Eternal.balanceOf(
             0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
         );
+        uint256 secBalanceBefore = Generator.balanceOf(address(100));
+
         uint256 eternalEquivalent = Eternal.EterToET(2 * DECIMAl);
-        uint256 eterToSend = (eternalEquivalent * 100) / 97;
 
         vm.startPrank(user);
         Eternal.approve(address(system), 1000e18);
@@ -177,20 +220,23 @@ contract NFTTest is Test {
         uint256 daoBalanceAfter = Eternal.balanceOf(
             0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
         );
+        uint256 secBalanceAfter = Generator.balanceOf(address(100));
 
-        vm.assertEq(contractBalanceAfter - contractBalanceBefore, 1);
-        assertEq(userBalanceBefore - userBalanceAfter, eterToSend);
-        assertEq(
-            daoBalanceAfter - daoBalanceBefore - 3,
-            ((eternalEquivalent / 2) * 97) / 100
-        );
+        vm.assertEq(contractBalanceAfter - contractBalanceBefore, 0);
+        assertEq(userBalanceBefore - userBalanceAfter, eternalEquivalent);
+        assertEq(daoBalanceAfter - daoBalanceBefore, eternalEquivalent / 2);
 
-        assertEq(system.getUserNFTCount(user), 1);
+        uint256 secEternal = eternalEquivalent / 2;
+        uint256 secEternalToReceive = (secEternal * 94) / 100;
+        uint256 secEter = Eternal.ETtoEter(secEternalToReceive);
+        assertApproxEqAbs(secBalanceAfter - secBalanceBefore, secEter, 1e13);
+
+        assertEq(system.getUserEIDCount(user), 1);
         assertEq(system.usernameExistsFor("ABCDEFG"), true);
         assertEq(system.usernameToUserAddress("ABCDEFG"), user);
     }
 
-    function testForkExceedAvailableNFTCount() public {
+    function testForkExceedAvailableEIDCount() public {
         fundUsdt(user, 1000e6);
         vm.startPrank(user);
         usdt.approve(address(system), 1000e6);
@@ -203,17 +249,17 @@ contract NFTTest is Test {
         vm.stopPrank();
 
         vm.startPrank(user);
-        vm.expectRevert(EternityIdentification.CannotBuyMoreNFT.selector);
+        vm.expectRevert(EternityIdentification.CannotBuyMoreEID.selector);
         system.buy("ABCDEFK", 0);
         vm.stopPrank();
     }
 
-    function testForlTransferToFan() public {
+    function testForkTransferToFan() public {
         vm.startPrank(fanPro);
-        system.getFreeNFT("ABC");
+        system.getFreeEID("ABC");
         vm.stopPrank();
 
-        assertEq(system.getUserNFTCount(fanPro), 0);
+        assertEq(system.getUserEIDCount(fanPro), 0);
         assertEq(system.usernameExistsFor("ABC"), true);
         assertEq(system.usernameToUserAddress("ABC"), fanPro);
         assertEq(system.getUsernameByTokenId(1), "ABC");
@@ -221,18 +267,16 @@ contract NFTTest is Test {
         assertEq(system.getCurrentTokenId(), 1);
     }
 
-       function testForlRevertsOnfanProFails() public {
+    function testForkRevertsOnfanProFails() public {
         vm.startPrank(fanPro);
-        system.getFreeNFT("ABC");
-        vm.expectRevert(
-            EternityIdentification.AlreadyMintedFreeNFT.selector
-        );
-        system.getFreeNFT("ABD");
+        system.getFreeEID("ABC");
+        vm.expectRevert(EternityIdentification.AlreadyMintedFreeEID.selector);
+        system.getFreeEID("ABD");
         vm.stopPrank();
 
         vm.startPrank(user2);
         vm.expectRevert(EternityIdentification.NotAFanPro.selector);
-        system.getFreeNFT("ABE");
+        system.getFreeEID("ABE");
         vm.stopPrank();
     }
 
@@ -246,7 +290,7 @@ contract NFTTest is Test {
         system.mintByDao("abd", user2);
         vm.stopPrank();
 
-        assertEq(system.getUserNFTCount(user), 0);
+        assertEq(system.getUserEIDCount(user), 0);
         assertEq(system.usernameExistsFor("ABC"), true);
         assertEq(system.usernameToUserAddress("ABC"), user);
         assertEq(system.getUsernameByTokenId(1), "ABC");
@@ -254,41 +298,247 @@ contract NFTTest is Test {
         assertEq(system.getCurrentTokenId(), 1);
     }
 
-    function testForkBuyOption16Words() public {
+   
+
+    function testForkBuyOption15Words() public {
         fundUsdt(user, 1000e6);
         vm.startPrank(user);
         usdt.approve(address(system), 1000e6);
 
-        uint256 transferFee = Generator.getTotalTransferLevy();
-
-        uint256 usdtAmount = Generator.EterToUSD(4 * DECIMAl);
+        uint256 usdtAmount = Generator.EterToUSD(6 * DECIMAl);
         uint256 amountToTransfer = (usdtAmount * 100) / 95;
         uint256 userBalanceBefore = usdt.balanceOf(user);
         uint256 daoBalanceBefore = Generator.balanceOf(
             0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
         );
-        uint256 secBalanceBefore = Generator.balanceOf(address(85));
+        uint256 secBalanceBefore = Generator.balanceOf(address(100));
         uint256 gcEquivalent = Generator.USDtoEter(
             (amountToTransfer * 100) / 105
         );
 
         vm.startPrank(user);
-        system.buy("ABCDEF", 0);
+        system.buy("ABCDE", 0);
         vm.stopPrank();
 
         uint256 userBalanceAfter = usdt.balanceOf(user);
         uint256 daoBalanceAfter = Generator.balanceOf(
             0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
         );
-        uint256 secBalanceAfter = Generator.balanceOf(address(85));
+        uint256 secBalanceAfter = Generator.balanceOf(address(100));
         vm.assertEq(userBalanceBefore - userBalanceAfter, amountToTransfer);
-        vm.assertEq(
-            daoBalanceAfter - daoBalanceBefore - 2,
-            ((gcEquivalent / 2) * (1000 - transferFee)) / 1000
+        vm.assertEq(daoBalanceAfter - daoBalanceBefore, gcEquivalent / 2);
+        vm.assertEq(secBalanceAfter - secBalanceBefore, gcEquivalent / 2);
+    }
+
+    function testForkBuyOption14Words() public {
+        fundUsdt(user, 1000e6);
+        vm.startPrank(user);
+        usdt.approve(address(system), 1000e6);
+
+        uint256 usdtAmount = Generator.EterToUSD(8 * DECIMAl);
+        uint256 amountToTransfer = (usdtAmount * 100) / 95;
+        uint256 userBalanceBefore = usdt.balanceOf(user);
+        uint256 daoBalanceBefore = Generator.balanceOf(
+            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
         );
-        vm.assertEq(
-            secBalanceAfter - secBalanceBefore - 2,
-            ((gcEquivalent / 2) * (1000 - transferFee)) / 1000
+        uint256 secBalanceBefore = Generator.balanceOf(address(100));
+        uint256 gcEquivalent = Generator.USDtoEter(
+            (amountToTransfer * 100) / 105
         );
+
+        vm.startPrank(user);
+        system.buy("ABCD", 0);
+        vm.stopPrank();
+
+        uint256 userBalanceAfter = usdt.balanceOf(user);
+        uint256 daoBalanceAfter = Generator.balanceOf(
+            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
+        );
+        uint256 secBalanceAfter = Generator.balanceOf(address(100));
+        vm.assertEq(userBalanceBefore - userBalanceAfter, amountToTransfer);
+        vm.assertEq(daoBalanceAfter - daoBalanceBefore, gcEquivalent / 2);
+        vm.assertEq(secBalanceAfter - secBalanceBefore, gcEquivalent / 2);
+    }
+
+    function testForkIfOwnerChangesAfterTransfer() public {
+        fundUsdt(user, 1000e6);
+        vm.startPrank(user);
+        usdt.approve(address(system), 1000e6);
+
+        vm.startPrank(user);
+        system.buy("ABCDEFG", 0);
+
+        assertEq(system.getUserEIDCount(user), 1);
+        assertEq(system.usernameExistsFor("ABCDEFG"), true);
+        assertEq(system.usernameToUserAddress("ABCDEFG"), user);
+
+        system.transferFrom(user, user2, 1);
+        vm.stopPrank();
+        assertEq(system.getUserEIDCount(user2), 0);
+        assertEq(system.usernameExistsFor("ABCDEFG"), true);
+        assertEq(system.usernameToUserAddress("ABCDEFG"), user2);
+        assertEq(system.getUserEIDCount(user), 1);
+        assertEq(system.usernameExistsFor("ABCDEFG"), true);
+    }
+
+    function testForkGetters() public {
+        fundUsdt(user, 100 * 1e6);
+
+        vm.startPrank(user);
+        usdt.approve(address(system), 3 * DECIMAl);
+        usdt.approve(address(Generator), 3 * DECIMAl);
+        vm.stopPrank();
+
+        vm.startPrank(user);
+        system.buy("ABCDEFG", 0);
+        vm.stopPrank();
+
+        vm.assertEq(system.hasEID(user), true);
+        vm.assertEq(system.getEIDOwned(user).length, 1);
+        vm.assertEq(system.getEIDOwned(user)[0], 1);
+
+        vm.assertEq(system.getEIDInfoByTokenId(1).dateMinted, block.timestamp);
+        vm.assertEq(system.getEIDInfoByTokenId(1).minter, user);
+        vm.assertEq(system.getEIDInfoByTokenId(1).username, "ABCDEFG");
+
+        vm.prank(user);
+        system.transferFrom(user, user2, 1);
+
+        vm.assertEq(system.hasEID(user), false);
+        vm.assertEq(system.getEIDOwned(user).length, 0);
+
+        vm.assertEq(system.hasEID(user2), true);
+        vm.assertEq(system.getEIDOwned(user2).length, 1);
+        vm.assertEq(system.getEIDOwned(user2)[0], 1);
+
+        vm.assertEq(system.getEIDInfoByTokenId(1).dateMinted, block.timestamp);
+        vm.assertEq(system.getEIDInfoByTokenId(1).minter, user);
+        vm.assertEq(system.getEIDInfoByTokenId(1).username, "ABCDEFG");
+
+        vm.warp(block.timestamp + 100 days);
+
+        vm.startPrank(user);
+        system.buy("ABCDEFH", 0);
+        vm.stopPrank();
+
+        vm.assertEq(system.hasEID(user), true);
+        vm.assertEq(system.getEIDOwned(user).length, 1);
+        vm.assertEq(system.getEIDOwned(user)[0], 2);
+
+        vm.assertEq(system.getEIDInfoByTokenId(2).dateMinted, block.timestamp);
+        vm.assertEq(system.getEIDInfoByTokenId(2).minter, user);
+        vm.assertEq(system.getEIDInfoByTokenId(2).username, "ABCDEFH");
+
+        vm.startPrank(user);
+        system.buy("ABCDEFI", 0);
+        vm.stopPrank();
+
+        vm.assertEq(system.hasEID(user), true);
+        vm.assertEq(system.getEIDOwned(user).length, 2);
+        vm.assertEq(system.getEIDOwned(user)[0], 2);
+        vm.assertEq(system.getEIDOwned(user)[1], 3);
+
+        vm.prank(user);
+        system.transferFrom(user, user2, 2);
+
+        vm.assertEq(system.hasEID(user), true);
+        vm.assertEq(system.getEIDOwned(user).length, 1);
+        vm.assertEq(system.getEIDOwned(user)[0], 3);
+
+        vm.assertEq(system.getEIDOwned(user2).length, 2);
+        vm.assertEq(system.getEIDOwned(user2)[0], 1);
+        vm.assertEq(system.getEIDOwned(user2)[1], 2);
+    }
+
+    ///royaltyTests///
+    function testForkRoyaltyCalculation() public view {
+        uint256 saleprice = DECIMAl;
+        uint256 royalty = system.calculateRoyalty(saleprice);
+
+        assertEq((saleprice * 19) / 100, royalty);
+    }
+
+    function testForkSetRoyaltyInfo() public {
+        vm.startPrank(system.owner());
+        system.setRoyaltyInfo(system.owner(), 1500);
+        vm.stopPrank();
+
+        uint256 saleprice = DECIMAl;
+        uint256 royalty = system.calculateRoyalty(saleprice);
+
+        assertEq((saleprice * 15) / 100, royalty);
+    }
+
+    function testForkIfURIfunctionsWork() public {
+        string memory contracturi = "www.eter.to/contractURI/EES.json";
+        string memory baseuri = "www.eter.to/EESs/";
+        assertEq(system.getBaseURI(), baseuri);
+        assertEq(system.getContractURI(), contracturi);
+
+        vm.prank(Owner);
+        system.updateBaseURI("newBaseURI");
+        vm.assertEq(system.getBaseURI(), "newBaseURI");
+
+        vm.prank(Owner);
+        system.updateContractURI("newContractURI");
+        vm.assertEq(system.getContractURI(), "newContractURI");
+    }
+
+    function testForkInitContracts() public {
+        (
+            address EterContract,
+            address EternalContract,
+            address FanContract,
+            address USDcontract,
+            address DAOcontract,
+            address Qcontract
+        ) = system.getEternityContracts();
+
+        vm.assertEq(EterContract, 0xD829E975B00F4cB4ccd8cEfE80525A219D2d3B15);
+        vm.assertEq(
+            EternalContract,
+            0xa1340485617478F5b196669E4506b3DBE6B9D6Ea
+        );
+        vm.assertEq(FanContract, 0xDD05ed9e4E14aD0133b285e84eCf836133FA3b7d);
+        vm.assertEq(USDcontract, 0xc2132D05D31c914a87C6611C10748AEb04B58e8F);
+        vm.assertEq(DAOcontract, 0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
+        vm.assertEq(Qcontract, address(100));
+
+        vm.prank(user);
+        vm.expectRevert();
+        system.initEternityContracts(
+            address(1000),
+            address(1001),
+            address(1002),
+            address(1003),
+            address(1004),
+            address(1005)
+        );
+
+        vm.prank(system.owner());
+        system.initEternityContracts(
+            address(1000),
+            address(1001),
+            address(1002),
+            address(1003),
+            address(1004),
+            address(1005)
+        );
+
+        (
+            address EterContract2,
+            address EternalContract2,
+            address FanContract2,
+            address USDcontract2,
+            address DAOcontract2,
+            address Qcontract2
+        ) = system.getEternityContracts();
+
+        vm.assertEq(EterContract2, address(1000));
+        vm.assertEq(EternalContract2, address(1001));
+        vm.assertEq(FanContract2, address(1002));
+        vm.assertEq(USDcontract2, address(1003));
+        vm.assertEq(DAOcontract2, address(1004));
+        vm.assertEq(Qcontract2, address(1005));
     }
 }
