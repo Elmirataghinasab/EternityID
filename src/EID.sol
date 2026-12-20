@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.2;
+pragma solidity ^0.8.24;
 
 // External Imports
-import {Igenerator, Ieternal, IfanCommunity} from "./ExternalContracts/Eternity_Interfaces.sol";
+import {Igenerator, Ieternal, IfanCommunity} from "./interfaces/IEternity.sol";
 import {ERC721} from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ERC2981, IERC2981} from "@openzeppelin/contracts/token/common/ERC2981.sol";
-import {String} from "./ExternalContracts/stringlib.sol";
-import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
@@ -37,6 +36,7 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
     error InvalidUsernameLength(); // The username length is invalid.
     error TransferFailed(); // Token transfer failed.
     error NotFan(); //user is not fan
+    error ZeroAddress(); // An Eternity contract address is zero.
 
     /*//////////////////////////////////////////////////////////////
                               EVENTS
@@ -45,14 +45,7 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
     event EIDMinted(string username, uint256 tokenId);
     event ContractURIUpdated(string newURI);
     event BaseURIUpdated(string newURI);
-    event ContractsInitilaized(
-        address _GC,
-        address _EC,
-        address _FCC,
-        address _USD,
-        address _DAO,
-        address _Q
-    );
+    event ContractsInitilaized(address _GC, address _EC, address _FCC, address _USD, address _DAO, address _Q);
 
     /*//////////////////////////////////////////////////////////////
                               CONSTANTS
@@ -64,10 +57,9 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
     uint256 private constant PRICE_FOR_6_CHARACTERS = 4;
     uint256 private constant PRICE_FOR_7_OR_MORE_CHARACTERS = 2;
 
-    // Predefined addresses for fee distribution (immutable constants)
-    address private DAO_CONTRACT_ADDRESS =
-        0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496;
-    address private Q_Contract_ADDRESS = address(100);
+    // Fee receivers: each gets half of every payment (set in the constructor)
+    address private DAO_CONTRACT_ADDRESS;
+    address private Q_Contract_ADDRESS;
 
     /*//////////////////////////////////////////////////////////////
                            STATE VARIABLES
@@ -77,19 +69,17 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
     uint256 private _tokenId = 0;
 
     // Contract URI info
-    string private contractURI = "www.eter.to/contractURI/EES.json";
-    string private baseURI = "www.eter.to/EESs/";
+    string private contractURI = "https://www.eter.to/contractURI/EES.json";
+    string private baseURI = "https://www.eter.to/EESs/";
 
     // Royalty fee (in basis points)
     uint96 private _royaltyFee = 1900;
 
-    // External contract interfaces
-    Igenerator private GC =
-        Igenerator(0xD829E975B00F4cB4ccd8cEfE80525A219D2d3B15);
-    IERC20 private USD = IERC20(0xc2132D05D31c914a87C6611C10748AEb04B58e8F);
-    Ieternal private EC = Ieternal(0xa1340485617478F5b196669E4506b3DBE6B9D6Ea);
-    IfanCommunity FCC =
-        IfanCommunity(0xDD05ed9e4E14aD0133b285e84eCf836133FA3b7d);
+    // External Eternity contracts (Polygon addresses are passed in by script/EID.s.sol)
+    Igenerator private GC; // ETERNITY (ETER) token / generator
+    IERC20 private USD; // USDT
+    Ieternal private EC; // ETERNAL (ET) token
+    IfanCommunity private FCC; // Fan community (subscriptions, stars, Fan Pro)
 
     // Mappings
     mapping(address => uint256) private userEIDCount;
@@ -105,12 +95,20 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
                               CONSTRUCTOR
     //////////////////////////////////////////////////////////////*/
 
-    constructor() ERC721("Eternity Identification", "EID") Ownable(msg.sender) {
+    /// @param gc  ETERNITY (ETER) generator token.
+    /// @param ec  ETERNAL (ET) token.
+    /// @param fcc Fan community contract.
+    /// @param usd USDT.
+    /// @param dao DAO contract: receives half of each payment and the royalties.
+    /// @param q   Q contract: receives the other half of each payment.
+    constructor(address gc, address ec, address fcc, address usd, address dao, address q)
+        ERC721("Eternity Identification", "EID")
+        Ownable(msg.sender)
+    {
+        _setEternityContracts(gc, ec, fcc, usd, dao, q);
+
         // Set initial royalty info
         setRoyaltyInfo(DAO_CONTRACT_ADDRESS, _royaltyFee);
-
-        // Approve maximum USD spending for generator contract
-        USD.approve(address(GC), type(uint256).max);
 
         // Initialize unlocked EID counts per level
         unlockedEIDsByLevel[1] = 2;
@@ -137,12 +135,8 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
 
     /// @notice Override supportsInterface to include ERC2981 support.
     /// @inheritdoc ERC2981
-    function supportsInterface(
-        bytes4 interfaceId
-    ) public view override(ERC721, ERC2981) returns (bool) {
-        return
-            interfaceId == type(IERC2981).interfaceId ||
-            super.supportsInterface(interfaceId);
+    function supportsInterface(bytes4 interfaceId) public view override(ERC721, ERC2981) returns (bool) {
+        return interfaceId == type(IERC2981).interfaceId || super.supportsInterface(interfaceId);
     }
 
     /// @notice Calculates the royalty based on the sale price.
@@ -155,10 +149,7 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
     /// @notice Sets the default royalty information.
     /// @param receiver The address that will receive royalty fees.
     /// @param royaltyFee_ The royalty fee in basis points.
-    function setRoyaltyInfo(
-        address receiver,
-        uint96 royaltyFee_
-    ) public onlyOwner {
+    function setRoyaltyInfo(address receiver, uint96 royaltyFee_) public onlyOwner {
         _royaltyFee = royaltyFee_;
         _setDefaultRoyalty(receiver, _royaltyFee);
     }
@@ -180,7 +171,7 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
             revert CannotBuyMoreEID();
         }
         // Check for duplicate username (case-insensitive)
-        if (usernameExists[String.upper(username)]) {
+        if (usernameExists[_toUpper(username)]) {
             revert UsernameExists();
         }
 
@@ -188,7 +179,7 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
         uint256 decimal = GC.decimals();
         uint256 decimalUnit = 10 ** decimal;
         uint256 amountToPay = decimalUnit;
-        uint256 nameLength = String.length(username);
+        uint256 nameLength = bytes(username).length;
         if (nameLength == 4) {
             amountToPay *= PRICE_FOR_4_CHARACTERS;
         } else if (nameLength == 5) {
@@ -210,12 +201,8 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
         // Mint the EID and update state
         _tokenId++;
         _safeMint(msg.sender, _tokenId);
-        string memory upperUsername = String.upper(username);
-        EIDInfo memory newMinter = EIDInfo({
-            dateMinted: block.timestamp,
-            username: upperUsername,
-            minter: msg.sender
-        });
+        string memory upperUsername = _toUpper(username);
+        EIDInfo memory newMinter = EIDInfo({dateMinted: block.timestamp, username: upperUsername, minter: msg.sender});
         tokenIdToEIDInfo[_tokenId] = newMinter;
         userEIDCount[msg.sender]++; //?
         _eidsOwned[msg.sender].push(_tokenId);
@@ -235,21 +222,17 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
         if (fanProFreeMinted[msg.sender]) {
             revert AlreadyMintedFreeEID();
         }
-        if (String.length(username) != 3) {
+        if (bytes(username).length != 3) {
             revert InvalidUsernameLength();
         }
-        if (usernameExists[String.upper(username)]) {
+        if (usernameExists[_toUpper(username)]) {
             revert UsernameExists();
         }
 
         _tokenId++;
         _safeMint(msg.sender, _tokenId);
-        string memory upperUsername = String.upper(username);
-        EIDInfo memory newMinter = EIDInfo({
-            dateMinted: block.timestamp,
-            username: upperUsername,
-            minter: msg.sender
-        });
+        string memory upperUsername = _toUpper(username);
+        EIDInfo memory newMinter = EIDInfo({dateMinted: block.timestamp, username: upperUsername, minter: msg.sender});
         tokenIdToEIDInfo[_tokenId] = newMinter;
         _eidsOwned[msg.sender].push(_tokenId);
         tokenIdToUsername[_tokenId] = upperUsername;
@@ -263,25 +246,18 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
     /// @notice Mints an EID by the DAO for a given user with a 3-character username.
     /// @param username The desired username (must be exactly 3 characters).
     /// @param user The address to receive the EID.
-    function mintByDao(
-        string calldata username,
-        address user
-    ) external onlyDaoOwner {
-        if (String.length(username) != 3) {
+    function mintByDao(string calldata username, address user) external onlyDaoOwner {
+        if (bytes(username).length != 3) {
             revert InvalidUsernameLength();
         }
-        if (usernameExists[String.upper(username)]) {
+        if (usernameExists[_toUpper(username)]) {
             revert UsernameExists();
         }
 
         _tokenId++;
         _safeMint(user, _tokenId);
-        string memory upperUsername = String.upper(username);
-        EIDInfo memory newMinter = EIDInfo({
-            dateMinted: block.timestamp,
-            username: upperUsername,
-            minter: msg.sender
-        });
+        string memory upperUsername = _toUpper(username);
+        EIDInfo memory newMinter = EIDInfo({dateMinted: block.timestamp, username: upperUsername, minter: msg.sender});
         tokenIdToEIDInfo[_tokenId] = newMinter;
         _eidsOwned[user].push(_tokenId);
         tokenIdToUsername[_tokenId] = upperUsername;
@@ -300,11 +276,7 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
     /// @param paymentOption The payment option (0 = USD, 1 = GC, 2 = ETERNAL).
     /// @param eterAmount The amount in eter to be paid.
     /// @return True if payment was successful.
-    function _completePayment(
-        address caller,
-        uint256 paymentOption,
-        uint256 eterAmount
-    ) internal returns (bool) {
+    function _completePayment(address caller, uint256 paymentOption, uint256 eterAmount) internal returns (bool) {
         if (paymentOption == 0) {
             // Payment via USD
             uint256 usdAmount = (GC.EterToUSD(eterAmount) * 100) / 95;
@@ -357,17 +329,13 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
     }
 
     /// @notice edits _eidsOwned mapping after transfer
-    function _editEIDsOwned(
-        uint256 tokenId,
-        address oldOwner,
-        address newOwner
-    ) internal {
+    function _editEIDsOwned(uint256 tokenId, address oldOwner, address newOwner) internal {
         // if (DAO.hasVoted(oldOwner)) revert("EES5"); //?
 
         uint256[] storage tokenIds = _eidsOwned[oldOwner];
         uint256 len = tokenIds.length;
 
-        for (uint i = 0; i < len; i++) {
+        for (uint256 i = 0; i < len; i++) {
             if (tokenIds[i] == tokenId) {
                 tokenIds[i] = tokenIds[len - 1];
                 break;
@@ -379,11 +347,7 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
     }
 
     /// @inheritdoc ERC721
-    function _update(
-        address to,
-        uint256 tokenId,
-        address auth
-    ) internal override(ERC721) returns (address) {
+    function _update(address to, uint256 tokenId, address auth) internal override(ERC721) returns (address) {
         address from = _ownerOf(tokenId);
         if (from != address(0)) {
             _editEIDsOwned(tokenId, from, to);
@@ -395,21 +359,34 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
     /*//////////////////////////////////////////////////////////////
                           CONTRACT INITIALIZE FUNCTION
     //////////////////////////////////////////////////////////////*/
-    function initEternityContracts(
-        address _GC,
-        address _EC,
-        address _FCC,
-        address _USD,
-        address _DAO,
-        address _Q
-    ) external onlyOwner {
+    function initEternityContracts(address _GC, address _EC, address _FCC, address _USD, address _DAO, address _Q)
+        external
+        onlyOwner
+    {
+        // Remove the old generator's USD allowance before switching.
+        USD.forceApprove(address(GC), 0);
+        _setEternityContracts(_GC, _EC, _FCC, _USD, _DAO, _Q);
+    }
+
+    function _setEternityContracts(address _GC, address _EC, address _FCC, address _USD, address _DAO, address _Q)
+        internal
+    {
+        if (
+            _GC == address(0) || _EC == address(0) || _FCC == address(0) || _USD == address(0) || _DAO == address(0)
+                || _Q == address(0)
+        ) revert ZeroAddress();
+
         GC = Igenerator(_GC);
         EC = Ieternal(_EC);
         FCC = IfanCommunity(_FCC);
         USD = IERC20(_USD);
         DAO_CONTRACT_ADDRESS = _DAO;
         Q_Contract_ADDRESS = _Q;
-        
+
+        // The generator pulls USD from this contract when buying ETER for USD payments,
+        // so it must be approved again whenever the contracts change.
+        USD.forceApprove(_GC, type(uint256).max);
+
         emit ContractsInitilaized(_GC, _EC, _FCC, _USD, _DAO, _Q);
     }
 
@@ -450,9 +427,7 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
     /// @notice Returns the token URI for a given tokenId.
     /// @param tokenId The token ID.
     /// @inheritdoc ERC721
-    function tokenURI(
-        uint256 tokenId
-    ) public view override returns (string memory) {
+    function tokenURI(uint256 tokenId) public view override returns (string memory) {
         _requireOwned(tokenId);
         // Concatenate base URI, tokenId, and ".json"
         return string.concat(baseURI, toString(tokenId), ".json");
@@ -462,29 +437,20 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
                          STRING HELPER FUNCTIONS
     //////////////////////////////////////////////////////////////*/
 
-    bytes16 private constant HEX_DIGITS = "0123456789abcdef";
-
-    /// @notice Converts a uint256 to its ASCII string decimal representation.
-    /// @param value The number to convert.
-    /// @return The string representation of the number.
+    /// @notice Converts a uint256 to its decimal string.
     function toString(uint256 value) internal pure returns (string memory) {
-        unchecked {
-            uint256 length = Math.log10(value) + 1;
-            string memory buffer = new string(length);
-            uint256 ptr;
-            assembly ("memory-safe") {
-                ptr := add(buffer, add(32, length))
-            }
-            while (true) {
-                ptr--;
-                assembly ("memory-safe") {
-                    mstore8(ptr, byte(mod(value, 10), HEX_DIGITS))
-                }
-                value /= 10;
-                if (value == 0) break;
-            }
-            return buffer;
+        return Strings.toString(value);
+    }
+
+    /// @dev ASCII upper-case, so usernames are case-insensitive.
+    function _toUpper(string memory str) internal pure returns (string memory) {
+        bytes memory src = bytes(str);
+        bytes memory out = new bytes(src.length);
+        for (uint256 i = 0; i < src.length; i++) {
+            bytes1 c = src[i];
+            out[i] = (c >= 0x61 && c <= 0x7A) ? bytes1(uint8(c) - 32) : c;
         }
+        return string(out);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -498,10 +464,8 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
 
     /// @notice Checks if a username (case-insensitive) exists.
     /// @param username The username to check.
-    function usernameExistsFor(
-        string calldata username
-    ) public view returns (bool) {
-        return usernameExists[String.upper(username)];
+    function usernameExistsFor(string calldata username) public view returns (bool) {
+        return usernameExists[_toUpper(username)];
     }
 
     /// @notice Returns the DAO contract address.
@@ -516,17 +480,13 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
 
     /// @notice Returns the token ID associated with a username.
     /// @param username The username (case-insensitive).
-    function getTokenIdByUsername(
-        string memory username
-    ) external view returns (uint256) {
-        return usernameToTokenId[String.upper(username)];
+    function getTokenIdByUsername(string memory username) external view returns (uint256) {
+        return usernameToTokenId[_toUpper(username)];
     }
 
     /// @notice Returns the username associated with a token ID.
     /// @param tokenId The token ID.
-    function getUsernameByTokenId(
-        uint256 tokenId
-    ) external view returns (string memory) {
+    function getUsernameByTokenId(uint256 tokenId) external view returns (string memory) {
         return tokenIdToUsername[tokenId];
     }
 
@@ -537,17 +497,13 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
 
     /// @notice Returns the owner address for a given username.
     /// @param username The username (case-insensitive).
-    function usernameToUserAddress(
-        string memory username
-    ) external view returns (address) {
-        uint256 tokenId = usernameToTokenId[String.upper(username)];
+    function usernameToUserAddress(string memory username) external view returns (address) {
+        uint256 tokenId = usernameToTokenId[_toUpper(username)];
         return ownerOf(tokenId);
     }
 
     /// @notice Returns the tokenIds EIDInfo.
-    function getEIDInfoByTokenId(
-        uint256 tokenId
-    ) external view returns (EIDInfo memory) {
+    function getEIDInfoByTokenId(uint256 tokenId) external view returns (EIDInfo memory) {
         return tokenIdToEIDInfo[tokenId];
     }
 
@@ -555,9 +511,7 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
         return balanceOf(user) > 0;
     }
 
-    function getEIDOwned(
-        address account
-    ) external view returns (uint256[] memory) {
+    function getEIDOwned(address account) external view returns (uint256[] memory) {
         return _eidsOwned[account];
     }
 
@@ -573,14 +527,7 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
             address Qcontract
         )
     {
-        return (
-            address(GC),
-            address(EC),
-            address(FCC),
-            address(USD),
-            DAO_CONTRACT_ADDRESS,
-            Q_Contract_ADDRESS
-        );
+        return (address(GC), address(EC), address(FCC), address(USD), DAO_CONTRACT_ADDRESS, Q_Contract_ADDRESS);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -592,7 +539,7 @@ contract EternityIdentification is ERC721, ERC2981, Ownable {
         require(amount > 0, "No Ethers in contract");
 
         address _owner = payable(owner());
-        (bool success, ) = _owner.call{value: amount}("");
+        (bool success,) = _owner.call{value: amount}("");
 
         require(success, "Transaction will fail while transfering Ethers");
     }

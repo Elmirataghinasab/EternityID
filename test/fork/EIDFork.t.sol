@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.2;
+pragma solidity ^0.8.24;
 
 import {Test, console} from "forge-std/Test.sol";
-import {StdCheats} from "forge-std/StdCheats.sol";
-import {EIDScript} from "../../script/EID.s.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {EternityIdentification} from "../../src/EID.sol";
-import "../../src/ExternalContracts/Eternity_Interfaces.sol";
+import {IGeneratorAdmin, IEternalAdmin, IFanCommunityAdmin} from "./IEternityAdmin.sol";
 
-contract EIDTest is Test {
-    EIDScript deploy;
+/// Tests EternityIdentification against the live Eternity contracts on a Polygon fork.
+/// Pinned to block 70,411,318 (April 2025), when the test wallets had active fan
+/// subscriptions. Needs an archive RPC; skipped unless POLYGON_RPC_URL is set:
+///   POLYGON_RPC_URL=https://polygon.drpc.org forge test --match-path "test/fork/*"
+contract EIDForkTest is Test {
+    uint256 constant FORK_BLOCK = 70_411_318;
+    address constant DAO = 0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496;
+    address constant Q = address(100);
+
     IERC20Metadata usdt;
     EternityIdentification system;
-    Igenerator Generator;
-    Ieternal Eternal;
-    IfanCommunity fan;
+    IGeneratorAdmin Generator;
+    IEternalAdmin Eternal;
+    IFanCommunityAdmin fan;
 
     address usdtHolder = 0xC9dA44904AD04019676319598CFbB9dABd69817E;
     address gcHolder = 0xa1340485617478F5b196669E4506b3DBE6B9D6Ea;
@@ -28,13 +34,19 @@ contract EIDTest is Test {
     uint256 private constant DECIMAl = 10 ** 18;
 
     function setUp() public {
-        deploy = new EIDScript();
-        usdt = IERC20Metadata(0xc2132D05D31c914a87C6611C10748AEb04B58e8F);
-        Generator = Igenerator(0xD829E975B00F4cB4ccd8cEfE80525A219D2d3B15);
-        fan = IfanCommunity(0xDD05ed9e4E14aD0133b285e84eCf836133FA3b7d);
-        Eternal = Ieternal(0xa1340485617478F5b196669E4506b3DBE6B9D6Ea);
+        string memory rpc = vm.envOr("POLYGON_RPC_URL", string(""));
+        if (bytes(rpc).length == 0) {
+            vm.skip(true);
+            return;
+        }
+        vm.createSelectFork(rpc, FORK_BLOCK);
 
-        system = new EternityIdentification();
+        usdt = IERC20Metadata(0xc2132D05D31c914a87C6611C10748AEb04B58e8F);
+        Generator = IGeneratorAdmin(0xD829E975B00F4cB4ccd8cEfE80525A219D2d3B15);
+        fan = IFanCommunityAdmin(0xDD05ed9e4E14aD0133b285e84eCf836133FA3b7d);
+        Eternal = IEternalAdmin(0xa1340485617478F5b196669E4506b3DBE6B9D6Ea);
+
+        system = new EternityIdentification(address(Generator), address(Eternal), address(fan), address(usdt), DAO, Q);
         Owner = system.owner();
 
         ///variables from other contracts
@@ -69,7 +81,7 @@ contract EIDTest is Test {
 
     ///tests///
 
-     function testForkBuyReverts() public {
+    function testForkBuyReverts() public {
         fundUsdt(user, 100 * 1e6);
 
         vm.startPrank(user);
@@ -105,22 +117,16 @@ contract EIDTest is Test {
         uint256 usdtAmount = Generator.EterToUSD(4 * DECIMAl);
         uint256 amountToTransfer = (usdtAmount * 100) / 95;
         uint256 userBalanceBefore = usdt.balanceOf(user);
-        uint256 daoBalanceBefore = Generator.balanceOf(
-            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
-        );
+        uint256 daoBalanceBefore = Generator.balanceOf(0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
         uint256 secBalanceBefore = Generator.balanceOf(address(100));
-        uint256 gcEquivalent = Generator.USDtoEter(
-            (amountToTransfer * 100) / 105
-        );
+        uint256 gcEquivalent = Generator.USDtoEter((amountToTransfer * 100) / 105);
 
         vm.startPrank(user);
         system.buy("ABCDEF", 0);
         vm.stopPrank();
 
         uint256 userBalanceAfter = usdt.balanceOf(user);
-        uint256 daoBalanceAfter = Generator.balanceOf(
-            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
-        );
+        uint256 daoBalanceAfter = Generator.balanceOf(0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
         uint256 secBalanceAfter = Generator.balanceOf(address(100));
         vm.assertEq(userBalanceBefore - userBalanceAfter, amountToTransfer);
         vm.assertEq(daoBalanceAfter - daoBalanceBefore, gcEquivalent / 2);
@@ -138,22 +144,16 @@ contract EIDTest is Test {
         uint256 usdtAmount = Generator.EterToUSD(2 * DECIMAl);
         uint256 amountToTransfer = (usdtAmount * 100) / 95;
         uint256 userBalanceBefore = usdt.balanceOf(user);
-        uint256 daoBalanceBefore = Generator.balanceOf(
-            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
-        );
+        uint256 daoBalanceBefore = Generator.balanceOf(0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
         uint256 secBalanceBefore = Generator.balanceOf(address(100));
-        uint256 gcEquivalent = Generator.USDtoEter(
-            (amountToTransfer * 100) / 105
-        );
+        uint256 gcEquivalent = Generator.USDtoEter((amountToTransfer * 100) / 105);
 
         vm.startPrank(user);
         system.buy("ABCDEFG", 0);
         vm.stopPrank();
 
         uint256 userBalanceAfter = usdt.balanceOf(user);
-        uint256 daoBalanceAfter = Generator.balanceOf(
-            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
-        );
+        uint256 daoBalanceAfter = Generator.balanceOf(0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
         uint256 secBalanceAfter = Generator.balanceOf(address(100));
         vm.assertEq(userBalanceBefore - userBalanceAfter, amountToTransfer);
         vm.assertEq(daoBalanceAfter - daoBalanceBefore, (gcEquivalent / 2));
@@ -175,9 +175,7 @@ contract EIDTest is Test {
         vm.stopPrank();
 
         uint256 userBalanceBefore = Generator.balanceOf(user);
-        uint256 daoBalanceBefore = Generator.balanceOf(
-            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
-        );
+        uint256 daoBalanceBefore = Generator.balanceOf(0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
         uint256 secBalanceBefore = Generator.balanceOf(address(100));
 
         vm.startPrank(user);
@@ -185,9 +183,7 @@ contract EIDTest is Test {
         vm.stopPrank();
 
         uint256 userBalanceAfter = Generator.balanceOf(user);
-        uint256 daoBalanceAfter = Generator.balanceOf(
-            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
-        );
+        uint256 daoBalanceAfter = Generator.balanceOf(0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
         uint256 secBalanceAfter = Generator.balanceOf(address(100));
 
         assertEq(userBalanceBefore - userBalanceAfter, 2 * DECIMAl);
@@ -203,9 +199,7 @@ contract EIDTest is Test {
 
         uint256 contractBalanceBefore = Eternal.balanceOf(address(system));
         uint256 userBalanceBefore = Eternal.balanceOf(user);
-        uint256 daoBalanceBefore = Eternal.balanceOf(
-            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
-        );
+        uint256 daoBalanceBefore = Eternal.balanceOf(0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
         uint256 secBalanceBefore = Generator.balanceOf(address(100));
 
         uint256 eternalEquivalent = Eternal.EterToET(2 * DECIMAl);
@@ -217,9 +211,7 @@ contract EIDTest is Test {
 
         uint256 contractBalanceAfter = Eternal.balanceOf(address(system));
         uint256 userBalanceAfter = Eternal.balanceOf(user);
-        uint256 daoBalanceAfter = Eternal.balanceOf(
-            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
-        );
+        uint256 daoBalanceAfter = Eternal.balanceOf(0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
         uint256 secBalanceAfter = Generator.balanceOf(address(100));
 
         vm.assertEq(contractBalanceAfter - contractBalanceBefore, 0);
@@ -298,8 +290,6 @@ contract EIDTest is Test {
         assertEq(system.getCurrentTokenId(), 1);
     }
 
-   
-
     function testForkBuyOption15Words() public {
         fundUsdt(user, 1000e6);
         vm.startPrank(user);
@@ -308,22 +298,16 @@ contract EIDTest is Test {
         uint256 usdtAmount = Generator.EterToUSD(6 * DECIMAl);
         uint256 amountToTransfer = (usdtAmount * 100) / 95;
         uint256 userBalanceBefore = usdt.balanceOf(user);
-        uint256 daoBalanceBefore = Generator.balanceOf(
-            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
-        );
+        uint256 daoBalanceBefore = Generator.balanceOf(0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
         uint256 secBalanceBefore = Generator.balanceOf(address(100));
-        uint256 gcEquivalent = Generator.USDtoEter(
-            (amountToTransfer * 100) / 105
-        );
+        uint256 gcEquivalent = Generator.USDtoEter((amountToTransfer * 100) / 105);
 
         vm.startPrank(user);
         system.buy("ABCDE", 0);
         vm.stopPrank();
 
         uint256 userBalanceAfter = usdt.balanceOf(user);
-        uint256 daoBalanceAfter = Generator.balanceOf(
-            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
-        );
+        uint256 daoBalanceAfter = Generator.balanceOf(0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
         uint256 secBalanceAfter = Generator.balanceOf(address(100));
         vm.assertEq(userBalanceBefore - userBalanceAfter, amountToTransfer);
         vm.assertEq(daoBalanceAfter - daoBalanceBefore, gcEquivalent / 2);
@@ -338,22 +322,16 @@ contract EIDTest is Test {
         uint256 usdtAmount = Generator.EterToUSD(8 * DECIMAl);
         uint256 amountToTransfer = (usdtAmount * 100) / 95;
         uint256 userBalanceBefore = usdt.balanceOf(user);
-        uint256 daoBalanceBefore = Generator.balanceOf(
-            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
-        );
+        uint256 daoBalanceBefore = Generator.balanceOf(0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
         uint256 secBalanceBefore = Generator.balanceOf(address(100));
-        uint256 gcEquivalent = Generator.USDtoEter(
-            (amountToTransfer * 100) / 105
-        );
+        uint256 gcEquivalent = Generator.USDtoEter((amountToTransfer * 100) / 105);
 
         vm.startPrank(user);
         system.buy("ABCD", 0);
         vm.stopPrank();
 
         uint256 userBalanceAfter = usdt.balanceOf(user);
-        uint256 daoBalanceAfter = Generator.balanceOf(
-            0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496
-        );
+        uint256 daoBalanceAfter = Generator.balanceOf(0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
         uint256 secBalanceAfter = Generator.balanceOf(address(100));
         vm.assertEq(userBalanceBefore - userBalanceAfter, amountToTransfer);
         vm.assertEq(daoBalanceAfter - daoBalanceBefore, gcEquivalent / 2);
@@ -470,8 +448,8 @@ contract EIDTest is Test {
     }
 
     function testForkIfURIfunctionsWork() public {
-        string memory contracturi = "www.eter.to/contractURI/EES.json";
-        string memory baseuri = "www.eter.to/EESs/";
+        string memory contracturi = "https://www.eter.to/contractURI/EES.json";
+        string memory baseuri = "https://www.eter.to/EESs/";
         assertEq(system.getBaseURI(), baseuri);
         assertEq(system.getContractURI(), contracturi);
 
@@ -495,10 +473,7 @@ contract EIDTest is Test {
         ) = system.getEternityContracts();
 
         vm.assertEq(EterContract, 0xD829E975B00F4cB4ccd8cEfE80525A219D2d3B15);
-        vm.assertEq(
-            EternalContract,
-            0xa1340485617478F5b196669E4506b3DBE6B9D6Ea
-        );
+        vm.assertEq(EternalContract, 0xa1340485617478F5b196669E4506b3DBE6B9D6Ea);
         vm.assertEq(FanContract, 0xDD05ed9e4E14aD0133b285e84eCf836133FA3b7d);
         vm.assertEq(USDcontract, 0xc2132D05D31c914a87C6611C10748AEb04B58e8F);
         vm.assertEq(DAOcontract, 0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496);
@@ -507,23 +482,17 @@ contract EIDTest is Test {
         vm.prank(user);
         vm.expectRevert();
         system.initEternityContracts(
-            address(1000),
-            address(1001),
-            address(1002),
-            address(1003),
-            address(1004),
-            address(1005)
+            address(1000), address(1001), address(1002), address(1003), address(1004), address(1005)
         );
 
         vm.prank(system.owner());
         system.initEternityContracts(
-            address(1000),
-            address(1001),
-            address(1002),
-            address(1003),
-            address(1004),
-            address(1005)
+            address(1000), address(1001), address(1002), address(usdt), address(1004), address(1005)
         );
+
+        // USDT allowance moves from the old generator to the new one
+        vm.assertEq(usdt.allowance(address(system), address(Generator)), 0);
+        vm.assertEq(usdt.allowance(address(system), address(1000)), type(uint256).max);
 
         (
             address EterContract2,
@@ -537,7 +506,7 @@ contract EIDTest is Test {
         vm.assertEq(EterContract2, address(1000));
         vm.assertEq(EternalContract2, address(1001));
         vm.assertEq(FanContract2, address(1002));
-        vm.assertEq(USDcontract2, address(1003));
+        vm.assertEq(USDcontract2, address(usdt));
         vm.assertEq(DAOcontract2, address(1004));
         vm.assertEq(Qcontract2, address(1005));
     }
